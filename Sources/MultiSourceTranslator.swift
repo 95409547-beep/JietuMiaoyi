@@ -1,6 +1,31 @@
 import Foundation
 
-/// 多路免 Key 在线翻译引擎（并发竞速 + 多级自动故障转移，零配置永不罢工）
+/// 轻量线路熔断器：某条线路失败/超时后短时熔断，避免无代理或节点异常时反复空等超时
+private actor EndpointCircuitBreaker {
+    static let shared = EndpointCircuitBreaker()
+
+    private var openUntil: [String: Date] = [:]
+    private let cooldownSeconds: TimeInterval = 90
+
+    func isAvailable(_ key: String) -> Bool {
+        guard let until = openUntil[key] else { return true }
+        if Date() >= until {
+            openUntil.removeValue(forKey: key)
+            return true
+        }
+        return false
+    }
+
+    func recordFailure(_ key: String) {
+        openUntil[key] = Date().addingTimeInterval(cooldownSeconds)
+    }
+
+    func recordSuccess(_ key: String) {
+        openUntil.removeValue(forKey: key)
+    }
+}
+
+/// 多路免 Key 在线翻译引擎（连接复用 + 熔断保护 + 并发竞速 + 限流兜底）
 enum MultiSourceTranslator {
 
     struct TargetLanguageOption {
@@ -20,11 +45,28 @@ enum MultiSourceTranslator {
         set { UserDefaults.standard.set(newValue, forKey: "target_language_code") }
     }
 
+    // 复用长连接会话池，避免反复创建 URLSession 导致的内存与文件描述符泄漏
+    private static let sharedDefaultSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 4.5
+        cfg.timeoutIntervalForResource = 7.0
+        cfg.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: cfg)
+    }()
+
+    private static let sharedDirectSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 3.2
+        cfg.timeoutIntervalForResource = 5.0
+        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.connectionProxyDictionary = [:]
+        return URLSession(configuration: cfg)
+    }()
+
     /// 批量翻译所有文本块，保持与输入数组 1:1 严格对齐
     static func translateBlocks(_ texts: [String], targetLang: String = currentTargetLanguage) async throws -> [String] {
         guard !texts.isEmpty else { return [] }
 
-        // 区分无需翻译的纯数字/符号行，减少噪声并保证原样保留
         var indicesToTranslate: [Int] = []
         var cleanInputs: [String] = []
         var results = texts
@@ -44,7 +86,7 @@ enum MultiSourceTranslator {
 
         guard !cleanInputs.isEmpty else { return results }
 
-        // 优先走腾讯交互翻译原生数组批量接口（国内零代理直连 0.3~0.4s 秒回，且数组 1:1 严格对齐绝不错行）与 Google 并发竞速！
+        // 1. 优先批量多路并发竞速
         if let fastBatch = try? await raceBatchTranslate(cleanInputs, targetLang: targetLang),
            fastBatch.count == cleanInputs.count {
             for (offset, originalIdx) in indicesToTranslate.enumerated() {
@@ -54,17 +96,33 @@ enum MultiSourceTranslator {
             return results
         }
 
-        // 兜底：并发逐条翻译精确对齐
+        // 2. 兜底：限流并发逐条翻译（最多 5 并发，防止大屏截屏触发 429 限流）
+        let maxConcurrency = 5
         let individualTranslated = try await withThrowingTaskGroup(of: (Int, String).self) { group in
-            for (offset, text) in cleanInputs.enumerated() {
+            var map: [Int: String] = [:]
+            var nextIndex = 0
+
+            while nextIndex < min(maxConcurrency, cleanInputs.count) {
+                let offset = nextIndex
+                let text = cleanInputs[offset]
                 group.addTask {
                     let translated = try await raceTranslateText(text, targetLang: targetLang)
                     return (offset, translated.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
+                nextIndex += 1
             }
-            var map: [Int: String] = [:]
+
             for try await (offset, val) in group {
                 map[offset] = val
+                if nextIndex < cleanInputs.count {
+                    let nextOffset = nextIndex
+                    let text = cleanInputs[nextOffset]
+                    group.addTask {
+                        let translated = try await raceTranslateText(text, targetLang: targetLang)
+                        return (nextOffset, translated.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    nextIndex += 1
+                }
             }
             return map
         }
@@ -77,14 +135,14 @@ enum MultiSourceTranslator {
         return results
     }
 
-    /// 判断纯数字/标点或已经是纯中文（当目标语言为中文时且不含英日韩字母）是否无需翻译
+    /// 判断纯数字/标点或无需翻译的文本（注意：繁體中文 zh-TW 不应跳过简体汉字）
     private static func shouldSkipTranslation(_ text: String, targetLang: String) -> Bool {
         if text.isEmpty { return true }
         let hasLetters = text.unicodeScalars.contains { CharacterSet.letters.contains($0) }
         if !hasLetters { return true }
 
-        // 如果目标是中文，且整行全是汉字与常见标点（没有拉丁字母、假名、谚文、西里尔字母），直接保留原中文
-        if targetLang.hasPrefix("zh") {
+        // 仅当目标语言为简体中文时，跳过纯汉字段落；繁體中文允许简体转繁
+        if targetLang == "zh-CN" {
             var hasForeignLetter = false
             for s in text.unicodeScalars {
                 let v = s.value
@@ -101,13 +159,26 @@ enum MultiSourceTranslator {
         return false
     }
 
-    /// 批量多路竞速：腾讯国内强制直连数组接口（0.35s）与 Google 多行接口同时竞速，谁快用谁！
+    /// 批量多路竞速
     static func raceBatchTranslate(_ cleanInputs: [String], targetLang: String) async throws -> [String] {
-        return try await withThrowingTaskGroup(of: [String].self, returning: [String].self, body: { group in
-            // 线路 A：腾讯 TranSmart 官方免 Key 数组接口（强制直连国内 CDN，绕过慢速代理，0.35s 响应）
-            group.addTask {
-                try await translateBatchViaTencent(cleanInputs, targetLang: targetLang)
+        let tencentReady = await EndpointCircuitBreaker.shared.isAvailable("tencent")
+        let allowTencent = (targetLang != "zh-TW") && tencentReady
+
+        return try await withThrowingTaskGroup(of: [String].self, returning: [String].self) { group in
+            // 线路 A：腾讯 TranSmart 原生数组接口（仅对非 zh-TW 且未熔断时启用）
+            if allowTencent {
+                group.addTask {
+                    do {
+                        let res = try await translateBatchViaTencent(cleanInputs, targetLang: targetLang)
+                        await EndpointCircuitBreaker.shared.recordSuccess("tencent")
+                        return res
+                    } catch {
+                        await EndpointCircuitBreaker.shared.recordFailure("tencent")
+                        throw error
+                    }
+                }
             }
+
             // 线路 B：Google AT 多行接口
             group.addTask {
                 let joined = cleanInputs.joined(separator: "\n")
@@ -121,6 +192,7 @@ enum MultiSourceTranslator {
                 guard lines.count == cleanInputs.count else { throw URLError(.cannotParseResponse) }
                 return lines
             }
+
             // 线路 C：Google GTX 多行接口
             group.addTask {
                 let joined = cleanInputs.joined(separator: "\n")
@@ -148,16 +220,27 @@ enum MultiSourceTranslator {
                 }
             }
             throw lastErr ?? URLError(.badServerResponse)
-        })
+        }
     }
 
     /// 单条多路引擎竞速 + 自动降级容灾
     static func raceTranslateText(_ text: String, targetLang: String) async throws -> String {
-        let raced = try? await withThrowingTaskGroup(of: String.self, returning: String.self, body: { group in
-            group.addTask {
-                let arr = try await translateBatchViaTencent([text], targetLang: targetLang)
-                guard let first = arr.first, !first.isEmpty else { throw URLError(.zeroByteResource) }
-                return first
+        let tencentReady = await EndpointCircuitBreaker.shared.isAvailable("tencent")
+        let allowTencent = (targetLang != "zh-TW") && tencentReady
+
+        let raced = try? await withThrowingTaskGroup(of: String.self, returning: String.self) { group in
+            if allowTencent {
+                group.addTask {
+                    do {
+                        let arr = try await translateBatchViaTencent([text], targetLang: targetLang)
+                        guard let first = arr.first, !first.isEmpty else { throw URLError(.zeroByteResource) }
+                        await EndpointCircuitBreaker.shared.recordSuccess("tencent")
+                        return first
+                    } catch {
+                        await EndpointCircuitBreaker.shared.recordFailure("tencent")
+                        throw error
+                    }
+                }
             }
             group.addTask {
                 try await translateViaGoogleSingle(
@@ -189,7 +272,7 @@ enum MultiSourceTranslator {
                 }
             }
             throw firstError ?? URLError(.badServerResponse)
-        })
+        }
         if let fastResult = raced {
             return fastResult
         }
@@ -204,23 +287,13 @@ enum MultiSourceTranslator {
         return try await translateViaMyMemory(text: text, targetLang: targetLang)
     }
 
-    private static func makeSession(timeout: TimeInterval = 4.0, directNoProxy: Bool = false) -> URLSession {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = timeout
-        cfg.timeoutIntervalForResource = timeout + 1.5
-        if directNoProxy {
-            cfg.connectionProxyDictionary = [:]
-        }
-        return URLSession(configuration: cfg)
-    }
-
-    /// 线路 0（国内最快主力）: 腾讯交互翻译 TranSmart 原生数组免 Key 接口
+    /// 线路 0: 腾讯交互翻译 TranSmart 原生数组免 Key 接口（仅支持简体 zh / en / ja）
     private static func translateBatchViaTencent(_ texts: [String], targetLang: String) async throws -> [String] {
         guard let url = URL(string: "https://transmart.qq.com/api/imt") else {
             throw URLError(.badURL)
         }
         let mappedTarget: String
-        if targetLang.hasPrefix("zh") {
+        if targetLang == "zh-CN" {
             mappedTarget = "zh"
         } else if targetLang.hasPrefix("ja") {
             mappedTarget = "ja"
@@ -247,20 +320,13 @@ enum MultiSourceTranslator {
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 2.8
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        // 优先国内直连（0.35s），若特殊网络需走代理则自动尝试默认代理会话
-        let data: Data
-        let resp: URLResponse
-        if let directPair = try? await makeSession(timeout: 3.2, directNoProxy: true).data(for: req) {
-            data = directPair.0
-            resp = directPair.1
-        } else {
-            (data, resp) = try await makeSession(timeout: 3.5, directNoProxy: false).data(for: req)
-        }
-
+        // 直连优先，超时 2.8s 快速失败交由熔断器接管，不再额外二次等待代理
+        let (data, resp) = try await sharedDirectSession.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = json["auto_translation"] as? [String],
@@ -270,22 +336,36 @@ enum MultiSourceTranslator {
         return list
     }
 
-    /// 线路 1 & 2: Google translate_a/single (支持多行严格对齐)
+    /// 线路 1 & 2: Google translate_a/single（自动对长文本切 POST 避免 414 URI Too Long）
     private static func translateViaGoogleSingle(host: String, client: String, text: String, targetLang: String) async throws -> String {
         var comps = URLComponents(string: "\(host)/translate_a/single")!
-        comps.queryItems = [
+        let usePost = text.utf8.count > 1200
+
+        var queryItems = [
             URLQueryItem(name: "client", value: client),
             URLQueryItem(name: "sl", value: "auto"),
             URLQueryItem(name: "tl", value: targetLang),
-            URLQueryItem(name: "dt", value: "t"),
-            URLQueryItem(name: "q", value: text)
+            URLQueryItem(name: "dt", value: "t")
         ]
+        if !usePost {
+            queryItems.append(URLQueryItem(name: "q", value: text))
+        }
+        comps.queryItems = queryItems
         guard let url = comps.url else { throw URLError(.badURL) }
 
         var req = URLRequest(url: url)
+        req.timeoutInterval = 4.5
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
 
-        let (data, resp) = try await makeSession().data(for: req)
+        if usePost {
+            req.httpMethod = "POST"
+            req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            var bodyComps = URLComponents()
+            bodyComps.queryItems = [URLQueryItem(name: "q", value: text)]
+            req.httpBody = bodyComps.percentEncodedQuery?.data(using: .utf8)
+        }
+
+        let (data, resp) = try await sharedDefaultSession.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
@@ -317,9 +397,10 @@ enum MultiSourceTranslator {
         guard let url = comps.url else { throw URLError(.badURL) }
 
         var req = URLRequest(url: url)
+        req.timeoutInterval = 4.5
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
 
-        let (data, resp) = try await makeSession().data(for: req)
+        let (data, resp) = try await sharedDefaultSession.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
@@ -336,10 +417,8 @@ enum MultiSourceTranslator {
 
     /// 线路 4: MyMemory 免费兜底接口
     private static func translateViaMyMemory(text: String, targetLang: String) async throws -> String {
-        // MyMemory 逐行处理最稳妥
         let lines = text.components(separatedBy: "\n")
         var outLines: [String] = []
-        let session = makeSession(timeout: 6.0)
 
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -353,7 +432,9 @@ enum MultiSourceTranslator {
                 URLQueryItem(name: "langpair", value: "autodetect|\(targetLang)")
             ]
             guard let url = comps.url else { throw URLError(.badURL) }
-            let (data, resp) = try await session.data(from: url)
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 6.0
+            let (data, resp) = try await sharedDefaultSession.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                   let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let respData = dict["responseData"] as? [String: Any],

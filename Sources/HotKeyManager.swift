@@ -2,6 +2,7 @@ import Cocoa
 import Carbon
 
 /// 基于 Carbon RegisterEventHotKey 的全局快捷键管理器（无需申请辅助功能权限即可全局生效）
+@MainActor
 final class HotKeyManager {
     static let shared = HotKeyManager()
 
@@ -93,7 +94,7 @@ final class HotKeyManager {
                 &hotKeyID
             )
             if status == noErr && hotKeyID.signature == OSType(0x49505452) { // 'IPTR'
-                DispatchQueue.main.async {
+                Task { @MainActor in
                     HotKeyManager.shared.onTriggerCapture?()
                 }
             }

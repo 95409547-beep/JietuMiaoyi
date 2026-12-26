@@ -4,6 +4,7 @@ import ScreenCaptureKit
 /// 框选完成后的执行动作
 enum CaptureSelectionAction {
     case translate
+    case longScreenshot
     case pin
     case copyImage
 }
@@ -103,7 +104,7 @@ final class ScreenCaptureSelector {
                 height: max(1, (localRect.height * actualScaleY).rounded(.up))
             ).intersection(CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height))
 
-            guard !pixelCropRect.isEmpty, let cropped = snapshot.cropping(to: pixelCropRect) else {
+            guard !pixelCropRect.isEmpty, let cropped = snapshot.materializedCropping(to: pixelCropRect) else {
                 completion(nil)
                 return
             }
@@ -205,6 +206,7 @@ final class RegionSelectionCanvasView: NSView {
 
     private enum ToolbarButtonKind {
         case translate
+        case longScreenshot
         case pin
         case copyImage
         case cancel
@@ -282,6 +284,9 @@ final class RegionSelectionCanvasView: NSView {
         case 35: // P
             onFinish(sel, .pin)
             return true
+        case 37: // L
+            onFinish(sel, .longScreenshot)
+            return true
         case 8: // C
             onFinish(sel, .copyImage)
             return true
@@ -305,6 +310,7 @@ final class RegionSelectionCanvasView: NSView {
 
         let specs: [(ToolbarButtonKind, String?, String, CGFloat, Bool)] = [
             (.translate, "翻译", "character.bubble.fill", 72, true),
+            (.longScreenshot, "长截图", "arrow.up.and.down.text.horizontal", 82, false),
             (.pin, "图钉", "pin.fill", 72, false),
             (.copyImage, "复制", "doc.on.doc", 70, false),
             (.cancel, nil, "xmark", 30, false)
@@ -353,6 +359,8 @@ final class RegionSelectionCanvasView: NSView {
         switch kind {
         case .translate:
             onFinish(sel, .translate)
+        case .longScreenshot:
+            onFinish(sel, .longScreenshot)
         case .pin:
             onFinish(sel, .pin)
         case .copyImage:
@@ -517,7 +525,7 @@ final class RegionSelectionCanvasView: NSView {
             }
 
             // 顶部居中高颜值引导胶囊
-            let tip = "✦  截图秒译  ｜  拖拽框选区域 · 选择翻译或图钉贴图   ·   右键或 Esc 取消" as NSString
+            let tip = "✦  截图秒译  ｜  拖拽框选区域 · 选择翻译 / 长截图 / 图钉   ·   右键或 Esc 取消" as NSString
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont(name: "PingFangSC-Medium", size: 13.5) ?? NSFont.systemFont(ofSize: 13.5, weight: .medium),
                 .foregroundColor: NSColor.white

@@ -15,7 +15,7 @@ struct RecognizedTextBlock {
 
 enum OCRAndParagraphEngine {
 
-    /// 默认采用 0.15s 毫秒级极速识别（避免 macOS 神经引擎冷启动 60s 阻塞）；可在菜单栏按需切换高精度模式
+    /// 默认采用极速识别（拉丁语系 ~0.15s，若非拉丁语系或识别为空自动兜底深度多语模式）
     static var useAccurateMode: Bool {
         get { UserDefaults.standard.bool(forKey: "ocr_use_accurate_mode") }
         set { UserDefaults.standard.set(newValue, forKey: "ocr_use_accurate_mode") }
@@ -25,9 +25,28 @@ enum OCRAndParagraphEngine {
         // 无需后台预热 .accurate，避免占用全局 Vision 锁阻塞用户首次框选
     }
 
-    /// 使用 macOS 原生 Vision 框架离线高速识别图片文字，并将同段落折行智能聚合
-    static func recognizeBlocks(in cgImage: CGImage) async throws -> [RecognizedTextBlock] {
-        let accurate = Self.useAccurateMode
+    /// 使用 macOS 原生 Vision 框架离线识别图片文字，并将同段落折行智能聚合
+    /// 注意：Vision `.fast` 仅支持 6 种拉丁语系（英/法/意/德/西/葡）；
+    /// 当开启深度多语、或目标语言非中文（如中译英/日）、或 `.fast` 返回空结果时，自动启用 `.accurate` 多语种识别。
+    static func recognizeBlocks(
+        in cgImage: CGImage,
+        targetLang: String = MultiSourceTranslator.currentTargetLanguage
+    ) async throws -> [RecognizedTextBlock] {
+        // 目标语言非简体中文时（例如中译英、中译日、简转繁），源图极可能含中日韩汉字，直接走多语种高精度识别
+        let mustUseAccurate = Self.useAccurateMode || (targetLang != "zh-CN")
+        if mustUseAccurate {
+            return try await performOCR(in: cgImage, accurate: true)
+        }
+
+        let fastBlocks = try await performOCR(in: cgImage, accurate: false)
+        if !fastBlocks.isEmpty {
+            return fastBlocks
+        }
+        // 极速模式未识别出文字（例如用户框选了日文/韩文/俄文页面），自动兜底一次深度多语识别
+        return try await performOCR(in: cgImage, accurate: true)
+    }
+
+    private static func performOCR(in cgImage: CGImage, accurate: Bool) async throws -> [RecognizedTextBlock] {
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let request = VNRecognizeTextRequest()

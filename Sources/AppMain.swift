@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.applyMenuBarResidentMode()
             self?.rebuildMenu()
         }
+        SettingsWindowController.shared.onTriggerCapture = { [weak self] in
+            self?.triggerInPlaceCapture()
+        }
 
         PinnedImageManager.shared.onCountChanged = { [weak self] in
             self?.rebuildMenu()
@@ -190,12 +193,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func triggerInPlaceCapture() {
+        if LongScreenshotSessionManager.shared.isRunning {
+            LongScreenshotSessionManager.shared.stopSession()
+            return
+        }
         ScreenCaptureSelector.shared.startSelection { result in
             guard let captured = result else { return }
             Task { @MainActor in
                 switch captured.action {
                 case .translate:
                     InPlaceOverlayManager.shared.createAndTranslate(capture: captured)
+                case .longScreenshot:
+                    LongScreenshotSessionManager.shared.start(initialCapture: captured)
                 case .pin:
                     PinnedImageManager.shared.pin(capture: captured)
                 case .copyImage:

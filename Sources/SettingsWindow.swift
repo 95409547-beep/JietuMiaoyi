@@ -7,6 +7,7 @@ final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
     var onSettingsChanged: (() -> Void)?
+    var onTriggerCapture: (() -> Void)?
 
     static var isMenuBarResidentEnabled: Bool {
         get {
@@ -158,6 +159,7 @@ final class SettingsWindowController: NSWindowController {
         ocrSegment = NSSegmentedControl(labels: ["极速识别", "深度多语"], trackingMode: .selectOne, target: self, action: #selector(handleOCRModeChanged))
         ocrSegment.segmentStyle = .rounded
         ocrSegment.widthAnchor.constraint(equalToConstant: 176).isActive = true
+        ocrSegment.toolTip = "极速识别：拉丁语系毫秒级识别（非拉丁语自动兜底）；深度多语：始终启用 33 语种高精度识别"
 
         let card1 = makeSettingsGroupCard(rows: [
             ("快捷键", shortcutPopUp),
@@ -346,7 +348,18 @@ final class SettingsWindowController: NSWindowController {
             } else {
                 try SMAppService.mainApp.unregister()
             }
-        } catch {}
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法更改开机自启状态"
+            alert.informativeText = "请确认「截图秒译.app」已放入「应用程序」文件夹，或在「系统设置 → 通用 → 登录项」中手动允许。\n(\(error.localizedDescription))"
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "好")
+            if let win = window {
+                alert.beginSheetModal(for: win)
+            } else {
+                alert.runModal()
+            }
+        }
         refreshValues()
         onSettingsChanged?()
     }
@@ -364,13 +377,8 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func handleStartCapture() {
         window?.orderOut(nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-            ScreenCaptureSelector.shared.startSelection { result in
-                guard let captured = result else { return }
-                Task { @MainActor in
-                    InPlaceOverlayManager.shared.createAndTranslate(capture: captured)
-                }
-            }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            self?.onTriggerCapture?()
         }
     }
 }

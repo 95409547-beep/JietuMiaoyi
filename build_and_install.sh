@@ -178,9 +178,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.0</string>
+    <string>2.1.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -201,8 +201,10 @@ swiftc \
     -framework Cocoa \
     -framework Carbon \
     -framework Vision \
+    -framework VisionKit \
     -framework ScreenCaptureKit \
     -framework ServiceManagement \
+    -framework UniformTypeIdentifiers \
     "$PROJECT_DIR"/Sources/*.swift \
     -o "$APP_BUNDLE/Contents/MacOS/$EXEC_NAME"
 

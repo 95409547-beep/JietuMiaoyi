@@ -36,7 +36,7 @@ final class InPlaceOverlayManager {
             self?.overlays.removeAll(where: { $0 === closedWin })
         }
         overlays.append(win)
-        win.orderFrontRegardless()
+        win.presentOverlay()
         win.runOCRAndTranslation()
     }
 
@@ -169,118 +169,20 @@ final class ImageColorSampler {
     }
 }
 
-/// 统一设计语言的线性矢量图标枚举（全部采用 1.4pt 等线宽、圆头圆角几何美学）
-enum UnifiedToolbarIcon {
-    case eye        // 原文对比
-    case copy       // 复制译文
-    case check      // 复制成功
-    case passthrough// 鼠标穿透
-    case close      // 关闭图层
-
-    /// 在指定 13x13 图标框内用 CoreGraphics 原生矢量路径绘制，保证 Retina 下绝对锐利且风格 100% 统一
-    func draw(in box: CGRect, color: NSColor, context cg: CGContext) {
-        cg.saveGState()
-        cg.setStrokeColor(color.cgColor)
-        cg.setFillColor(color.cgColor)
-        cg.setLineWidth(1.38)
-        cg.setLineCap(.round)
-        cg.setLineJoin(.round)
-
-        let cx = box.midX
-        let cy = box.midY
-
-        switch self {
-        case .eye:
-            // 对称圆润明眸轮廓 + 实心瞳孔圆点
-            let w: CGFloat = 11.4
-            let h: CGFloat = 6.8
-            let left = CGPoint(x: cx - w / 2, y: cy)
-            let right = CGPoint(x: cx + w / 2, y: cy)
-            let path = CGMutablePath()
-            path.move(to: left)
-            path.addQuadCurve(to: right, control: CGPoint(x: cx, y: cy - h))
-            path.addQuadCurve(to: left, control: CGPoint(x: cx, y: cy + h))
-            path.closeSubpath()
-            cg.addPath(path)
-            cg.strokePath()
-
-            let pupilR: CGFloat = 1.65
-            cg.fillEllipse(in: CGRect(x: cx - pupilR, y: cy - pupilR, width: pupilR * 2, height: pupilR * 2))
-
-        case .copy:
-            // 标准坐标系（Y向上）：前层圆角实框在右下，后层 L 形圆角衬框在左上
-            let frontRect = CGRect(x: cx - 2.6, y: cy - 5.2, width: 7.4, height: 7.4)
-            let frontPath = CGPath(roundedRect: frontRect, cornerWidth: 1.8, cornerHeight: 1.8, transform: nil)
-            cg.addPath(frontPath)
-            cg.strokePath()
-
-            let back = CGMutablePath()
-            back.move(to: CGPoint(x: cx - 2.6, y: cy - 1.0))
-            back.addLine(to: CGPoint(x: cx - 3.6, y: cy - 1.0))
-            back.addArc(tangent1End: CGPoint(x: cx - 5.0, y: cy - 1.0), tangent2End: CGPoint(x: cx - 5.0, y: cy + 0.6), radius: 1.6)
-            back.addLine(to: CGPoint(x: cx - 5.0, y: cy + 3.4))
-            back.addArc(tangent1End: CGPoint(x: cx - 5.0, y: cy + 5.0), tangent2End: CGPoint(x: cx - 3.4, y: cy + 5.0), radius: 1.6)
-            back.addLine(to: CGPoint(x: cx + 0.4, y: cy + 5.0))
-            back.addArc(tangent1End: CGPoint(x: cx + 1.8, y: cy + 5.0), tangent2End: CGPoint(x: cx + 1.8, y: cy + 3.6), radius: 1.4)
-            cg.addPath(back)
-            cg.strokePath()
-
-        case .check:
-            // 标准坐标系（Y向上）：圆润饱满的对勾
-            let p = CGMutablePath()
-            p.move(to: CGPoint(x: cx - 4.3, y: cy + 0.2))
-            p.addLine(to: CGPoint(x: cx - 1.2, y: cy - 3.1))
-            p.addLine(to: CGPoint(x: cx + 4.5, y: cy + 3.3))
-            cg.addPath(p)
-            cg.strokePath()
-
-        case .passthrough:
-            // 虚线圆角透视层 + 右上穿透箭头
-            let r = CGRect(x: cx - 5.0, y: cy - 5.0, width: 10.0, height: 10.0)
-            cg.saveGState()
-            cg.setLineDash(phase: 0, lengths: [2.2, 2.1])
-            let dashBox = CGPath(roundedRect: r, cornerWidth: 2.3, cornerHeight: 2.3, transform: nil)
-            cg.addPath(dashBox)
-            cg.strokePath()
-            cg.restoreGState()
-
-            let arrow = CGMutablePath()
-            arrow.move(to: CGPoint(x: cx - 2.0, y: cy - 2.0))
-            arrow.addLine(to: CGPoint(x: cx + 2.1, y: cy + 2.1))
-            arrow.move(to: CGPoint(x: cx - 0.8, y: cy + 2.1))
-            arrow.addLine(to: CGPoint(x: cx + 2.1, y: cy + 2.1))
-            arrow.addLine(to: CGPoint(x: cx + 2.1, y: cy - 0.8))
-            cg.addPath(arrow)
-            cg.strokePath()
-
-        case .close:
-            // 圆角外环 + 居中微叉号（与其它图标共享相同的圆角几何体积感）
-            let ring = CGRect(x: cx - 5.1, y: cy - 5.1, width: 10.2, height: 10.2)
-            cg.strokeEllipse(in: ring)
-            let d: CGFloat = 2.15
-            let xPath = CGMutablePath()
-            xPath.move(to: CGPoint(x: cx - d, y: cy - d))
-            xPath.addLine(to: CGPoint(x: cx + d, y: cy + d))
-            xPath.move(to: CGPoint(x: cx + d, y: cy - d))
-            xPath.addLine(to: CGPoint(x: cx - d, y: cy + d))
-            cg.addPath(xPath)
-            cg.strokePath()
-        }
-
-        cg.restoreGState()
-    }
-}
-
 /// 现代毛玻璃灵动悬浮原位覆盖窗口
+/// 关键架构：主体覆盖画布与右上角工具条拆分为父/子双面板，确保：
+/// 1. 点击「穿透」时仅画布穿透，工具条始终保持可点击（无需辅助功能权限即可随时取消穿透或关闭）
+/// 2. 无论选区多小、贴哪条屏幕边缘，工具条自动钳位在可见屏幕内绝不被裁切
 final class InPlaceOverlayWindow: NSPanel {
     private let capture: CapturedRegionResult
     private let onCloseCallback: (InPlaceOverlayWindow) -> Void
-    private let toolbarReserveHeight: CGFloat = 38.0
-    private let toolbarPlacedOutsideTop: Bool
 
-    private var rootView: OverlayRootContainerView!
+    private var rootView: OverlayHoverContainerView!
     private var canvasView: OverlayImageCanvasView!
+    private var toolbarPanel: NSPanel!
+    private var toolbarHoverView: OverlayHoverContainerView!
     private var toolbarContainer: GlassToolbarCapsuleView!
+
     private var spinner: NSProgressIndicator!
     private var statusBadge: NSTextField!
     private var divider1: NSView!
@@ -295,28 +197,18 @@ final class InPlaceOverlayWindow: NSPanel {
     private var allTranslatedText: String = ""
     private var isClickThrough: Bool = false
     private var isTranslatingDone: Bool = false
+    private var isDismissed: Bool = false
 
     static let barWidth: CGFloat = 258.0
     static let barHeight: CGFloat = 30.0
+    private static let toolbarShadowPad: CGFloat = 10.0
 
     init(capture: CapturedRegionResult, onClose: @escaping (InPlaceOverlayWindow) -> Void) {
         self.capture = capture
         self.onCloseCallback = onClose
 
-        let screenMaxY = NSScreen.screens.first(where: { $0.frame.intersects(capture.globalScreenRect) })?.frame.maxY ?? 99999
-        let canPlaceOutside = (capture.globalScreenRect.maxY + toolbarReserveHeight) <= screenMaxY
-        self.toolbarPlacedOutsideTop = canPlaceOutside
-
-        let minWinWidth: CGFloat = Self.barWidth + 4
-        let windowRect = NSRect(
-            x: capture.globalScreenRect.origin.x,
-            y: capture.globalScreenRect.origin.y,
-            width: max(capture.globalScreenRect.width, minWinWidth),
-            height: capture.globalScreenRect.height + (canPlaceOutside ? toolbarReserveHeight : 0)
-        )
-
         super.init(
-            contentRect: windowRect,
+            contentRect: capture.globalScreenRect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -330,38 +222,79 @@ final class InPlaceOverlayWindow: NSPanel {
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         self.isReleasedWhenClosed = false
 
-        setupModernUI(windowSize: windowRect.size)
+        setupCanvasUI()
+        setupFloatingToolbarPanel()
     }
 
     override var canBecomeKey: Bool { false }
 
-    private func setupModernUI(windowSize: NSSize) {
-        rootView = OverlayRootContainerView(frame: NSRect(origin: .zero, size: windowSize))
-        rootView.onHoverStateChanged = { [weak self] hovering in
-            self?.handleHoverChanged(hovering)
+    func presentOverlay() {
+        self.orderFrontRegardless()
+        self.addChildWindow(toolbarPanel, ordered: .above)
+        toolbarPanel.orderFrontRegardless()
+    }
+
+    private func setupCanvasUI() {
+        let size = capture.globalScreenRect.size
+        rootView = OverlayHoverContainerView(frame: NSRect(origin: .zero, size: size))
+        rootView.onHoverStateChanged = { [weak self] _ in
+            self?.refreshToolbarOpacity()
         }
         self.contentView = rootView
 
-        let canvasOriginY: CGFloat = toolbarPlacedOutsideTop ? toolbarReserveHeight : 0.0
-        let canvasFrame = NSRect(
-            x: 0,
-            y: canvasOriginY,
-            width: capture.globalScreenRect.width,
-            height: capture.globalScreenRect.height
-        )
-
-        canvasView = OverlayImageCanvasView(frame: canvasFrame, cgImage: capture.croppedImage)
+        canvasView = OverlayImageCanvasView(frame: NSRect(origin: .zero, size: size), cgImage: capture.croppedImage)
         canvasView.isLoading = true
         rootView.addSubview(canvasView)
+    }
 
-        // 右上角精致磨砂黑晶胶囊工具条（统一「图标 + 文字」四按钮结构）
+    private func setupFloatingToolbarPanel() {
+        let pad = Self.toolbarShadowPad
         let bw = Self.barWidth
         let bh = Self.barHeight
-        let barX = max(0, min(windowSize.width - bw, capture.globalScreenRect.width - bw))
-        let barY: CGFloat = toolbarPlacedOutsideTop ? 4 : 6
+        let panelW = bw + pad * 2
+        let panelH = bh + pad * 2
 
-        toolbarContainer = GlassToolbarCapsuleView(frame: NSRect(x: barX, y: barY, width: bw, height: bh))
-        rootView.addSubview(toolbarContainer)
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(capture.globalScreenRect) }) ?? NSScreen.main
+        let visFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let screenFrame = screen?.frame ?? visFrame
+
+        // 水平位置：优先右对齐选区，并严格钳位在屏幕可见区域内
+        let desiredBarX = capture.globalScreenRect.maxX - bw
+        let clampedBarX = max(visFrame.minX + 8, min(desiredBarX, visFrame.maxX - bw - 8))
+
+        // 垂直位置：优先贴在选区上方外侧 6pt，空间不足则置于选区内部顶部
+        let gap: CGFloat = 6
+        let clampedBarY: CGFloat
+        if capture.globalScreenRect.maxY + gap + bh <= screenFrame.maxY - 6 {
+            clampedBarY = capture.globalScreenRect.maxY + gap
+        } else {
+            clampedBarY = max(visFrame.minY + 8, capture.globalScreenRect.maxY - bh - 6)
+        }
+
+        let panelRect = NSRect(x: clampedBarX - pad, y: clampedBarY - pad, width: panelW, height: panelH)
+        toolbarPanel = NSPanel(
+            contentRect: panelRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        toolbarPanel.level = .statusBar
+        toolbarPanel.isOpaque = false
+        toolbarPanel.backgroundColor = .clear
+        toolbarPanel.hasShadow = false
+        toolbarPanel.acceptsMouseMovedEvents = true
+        toolbarPanel.ignoresMouseEvents = false
+        toolbarPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        toolbarPanel.isReleasedWhenClosed = false
+
+        toolbarHoverView = OverlayHoverContainerView(frame: NSRect(origin: .zero, size: panelRect.size))
+        toolbarHoverView.onHoverStateChanged = { [weak self] _ in
+            self?.refreshToolbarOpacity()
+        }
+        toolbarPanel.contentView = toolbarHoverView
+
+        toolbarContainer = GlassToolbarCapsuleView(frame: NSRect(x: pad, y: pad, width: bw, height: bh))
+        toolbarHoverView.addSubview(toolbarContainer)
 
         // 加载态组件
         spinner = NSProgressIndicator(frame: NSRect(x: 13, y: 7, width: 16, height: 16))
@@ -377,7 +310,6 @@ final class InPlaceOverlayWindow: NSPanel {
         statusBadge.frame = NSRect(x: 34, y: 6, width: 146, height: 18)
         toolbarContainer.contentHolder.addSubview(statusBadge)
 
-        // 完成态四个等高等风格「图标 + 文字」按钮：[👁 原文] [❐ 复制] [⬚ 穿透] | [⊗ 关闭]
         let btnY: CGFloat = 3.5
         let btnH: CGFloat = 23.0
 
@@ -387,7 +319,7 @@ final class InPlaceOverlayWindow: NSPanel {
             icon: .eye,
             isHoldMode: true
         )
-        compareBtn.toolTip = "按住透视对比原图，松开恢复中文"
+        compareBtn.toolTip = "按住透视对比原图，松开恢复译文"
         compareBtn.isHidden = true
         compareBtn.onHoldChanged = { [weak self] holding in
             self?.canvasView.showOriginalOnly = holding
@@ -411,14 +343,13 @@ final class InPlaceOverlayWindow: NSPanel {
             title: "穿透",
             icon: .passthrough
         )
-        passThroughBtn.toolTip = "开启鼠标穿透操作下方窗口（按 Esc 随时关闭）"
+        passThroughBtn.toolTip = "切换画布鼠标穿透（工具条始终可点，随时取消穿透或关闭）"
         passThroughBtn.isHidden = true
         passThroughBtn.onClick = { [weak self] in
             self?.handleTogglePassThrough()
         }
         toolbarContainer.contentHolder.addSubview(passThroughBtn)
 
-        // 精致竖向微分割线（隔开常规操作与关闭按钮）
         divider1 = NSView(frame: NSRect(x: 188, y: 9, width: 1, height: 12))
         divider1.wantsLayer = true
         divider1.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.16).cgColor
@@ -437,22 +368,28 @@ final class InPlaceOverlayWindow: NSPanel {
         toolbarContainer.contentHolder.addSubview(closeBtn)
     }
 
-    private func handleHoverChanged(_ hovering: Bool) {
-        guard isTranslatingDone, !isClickThrough else { return }
+    private func refreshToolbarOpacity() {
+        guard isTranslatingDone else { return }
         autoDimWorkItem?.cancel()
+        let hovered = (rootView.isMouseInside && !isClickThrough) || toolbarHoverView.isMouseInside
+        let restingAlpha: CGFloat = isClickThrough ? 0.36 : 0.42
+        let targetAlpha: CGFloat = hovered ? 1.0 : restingAlpha
+
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.18
-            toolbarContainer.animator().alphaValue = hovering ? 1.0 : 0.42
+            toolbarContainer.animator().alphaValue = targetAlpha
         }
     }
 
     private func scheduleToolbarAutoDim() {
         autoDimWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
-            guard let self = self, self.isTranslatingDone, !self.rootView.isMouseInside else { return }
+            guard let self = self, self.isTranslatingDone else { return }
+            let hovered = (self.rootView.isMouseInside && !self.isClickThrough) || self.toolbarHoverView.isMouseInside
+            guard !hovered else { return }
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.35
-                self.toolbarContainer.animator().alphaValue = 0.42
+                self.toolbarContainer.animator().alphaValue = self.isClickThrough ? 0.36 : 0.42
             }
         }
         autoDimWorkItem = item
@@ -462,10 +399,11 @@ final class InPlaceOverlayWindow: NSPanel {
     func runOCRAndTranslation() {
         let cgImg = capture.croppedImage
         let imgViewSize = capture.globalScreenRect.size
+        let targetLang = MultiSourceTranslator.currentTargetLanguage
 
         translationTask = Task { @MainActor in
             do {
-                let blocks = try await OCRAndParagraphEngine.recognizeBlocks(in: cgImg)
+                let blocks = try await OCRAndParagraphEngine.recognizeBlocks(in: cgImg, targetLang: targetLang)
                 if Task.isCancelled { return }
 
                 guard !blocks.isEmpty else {
@@ -480,7 +418,7 @@ final class InPlaceOverlayWindow: NSPanel {
 
                 self.statusBadge.stringValue = "正在秒译 \(blocks.count) 处…"
                 let originals = blocks.map { $0.originalText }
-                let translatedList = try await MultiSourceTranslator.translateBlocks(originals)
+                let translatedList = try await MultiSourceTranslator.translateBlocks(originals, targetLang: targetLang)
                 if Task.isCancelled { return }
 
                 let sampler = ImageColorSampler(cgImage: cgImg)
@@ -521,14 +459,20 @@ final class InPlaceOverlayWindow: NSPanel {
 
                 let extraBottom = self.canvasView.requiredExtraBottomHeight
                 if extraBottom > 1 {
-                    var winFrame = self.frame
-                    winFrame.origin.y -= extraBottom
-                    winFrame.size.height += extraBottom
-                    self.setFrame(winFrame, display: true)
-                    self.rootView.frame = NSRect(origin: .zero, size: winFrame.size)
-                    var cvFrame = self.canvasView.frame
-                    cvFrame.size.height += extraBottom
-                    self.canvasView.frame = cvFrame
+                    let screen = NSScreen.screens.first(where: { $0.frame.intersects(self.frame) }) ?? NSScreen.main
+                    let minAllowedY = screen?.visibleFrame.minY ?? 0
+                    let safeExpand = min(extraBottom, max(0, self.frame.minY - minAllowedY))
+                    if safeExpand > 1 {
+                        // 向下扩展父窗口时保持独立工具条位置不变
+                        let savedToolbarFrame = self.toolbarPanel.frame
+                        var winFrame = self.frame
+                        winFrame.origin.y -= safeExpand
+                        winFrame.size.height += safeExpand
+                        self.setFrame(winFrame, display: true)
+                        self.rootView.frame = NSRect(origin: .zero, size: winFrame.size)
+                        self.canvasView.frame = NSRect(origin: .zero, size: winFrame.size)
+                        self.toolbarPanel.setFrame(savedToolbarFrame, display: true)
+                    }
                 }
 
                 self.spinner.stopAnimation(nil)
@@ -565,14 +509,17 @@ final class InPlaceOverlayWindow: NSPanel {
 
     private func handleTogglePassThrough() {
         isClickThrough.toggle()
+        // 仅画布窗口开启穿透，工具条子面板始终保持可交互
+        self.ignoresMouseEvents = isClickThrough
         if isClickThrough {
-            self.ignoresMouseEvents = true
-            self.alphaValue = 0.96
-            toolbarContainer.alphaValue = 0.28
+            self.alphaValue = 0.95
+            let sky = NSColor(calibratedRed: 0.45, green: 0.82, blue: 1.0, alpha: 1.0)
+            passThroughBtn.updateDisplay(title: "已穿", icon: .passthrough, accent: sky, activeHighlight: true)
+            scheduleToolbarAutoDim()
         } else {
-            self.ignoresMouseEvents = false
             self.alphaValue = 1.0
-            toolbarContainer.alphaValue = 1.0
+            passThroughBtn.updateDisplay(title: "穿透", icon: .passthrough, accent: nil, activeHighlight: false)
+            refreshToolbarOpacity()
         }
     }
 
@@ -581,258 +528,34 @@ final class InPlaceOverlayWindow: NSPanel {
     }
 
     func dismissOverlay() {
+        guard !isDismissed else { return }
+        isDismissed = true
         autoDimWorkItem?.cancel()
         translationTask?.cancel()
         translationTask = nil
+        self.removeChildWindow(toolbarPanel)
+        toolbarPanel.orderOut(nil)
+        toolbarPanel.close()
         self.orderOut(nil)
         self.close()
         onCloseCallback(self)
     }
 }
 
-/// 带立体悬浮柔光阴影与磨砂内高光描边的胶囊容器
-final class GlassToolbarCapsuleView: NSView {
-    override var isFlipped: Bool { true }
-    let contentHolder: NSView
-
-    override init(frame frameRect: NSRect) {
-        self.contentHolder = NSView(frame: NSRect(origin: .zero, size: frameRect.size))
-        super.init(frame: frameRect)
-        self.wantsLayer = true
-        self.layer?.masksToBounds = false
-
-        // 外层柔和悬浮阴影（确保在浅色和深色网页上都有高级悬浮层次）
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
-        shadow.shadowBlurRadius = 8
-        shadow.shadowOffset = NSSize(width: 0, height: -2)
-        self.shadow = shadow
-
-        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: frameRect.size))
-        effect.material = .hudWindow
-        effect.appearance = NSAppearance(named: .vibrantDark)
-        effect.blendingMode = .withinWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = frameRect.height / 2
-        effect.layer?.masksToBounds = true
-        effect.layer?.backgroundColor = NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.13, alpha: 0.72).cgColor
-        effect.layer?.borderWidth = 0.8
-        effect.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
-        addSubview(effect)
-
-        contentHolder.frame = NSRect(origin: .zero, size: frameRect.size)
-        addSubview(contentHolder)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-}
-
-/// 跟踪鼠标悬停状态的根容器视图
-final class OverlayRootContainerView: NSView {
-    override var isFlipped: Bool { true }
-    var onHoverStateChanged: ((Bool) -> Void)?
-    private(set) var isMouseInside: Bool = false
-    private var trackingArea: NSTrackingArea?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let old = trackingArea { removeTrackingArea(old) }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isMouseInside = true
-        onHoverStateChanged?(true)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isMouseInside = false
-        onHoverStateChanged?(false)
-    }
-}
-
-/// 精致统一的「线性矢量图标 + 像素级居中文字」胶囊按钮
-final class ModernPillButton: NSView {
-    var onClick: (() -> Void)?
-    var onHoldChanged: ((Bool) -> Void)?
-
-    private var titleText: String
-    private var iconType: UnifiedToolbarIcon
-    private let isHoldMode: Bool
-    private let isDestructiveHover: Bool
-    private var accentColor: NSColor?
-
-    private var isHovered = false
-    private var isPressed = false
-    private var trackingArea: NSTrackingArea?
-
-    init(
-        frame: NSRect,
-        title: String,
-        icon: UnifiedToolbarIcon,
-        isHoldMode: Bool = false,
-        isDestructiveHover: Bool = false
-    ) {
-        self.titleText = title
-        self.iconType = icon
-        self.isHoldMode = isHoldMode
-        self.isDestructiveHover = isDestructiveHover
-        super.init(frame: frame)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    func updateDisplay(title: String, icon: UnifiedToolbarIcon, accent: NSColor?) {
-        self.titleText = title
-        self.iconType = icon
-        self.accentColor = accent
-        needsDisplay = true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let old = trackingArea { removeTrackingArea(old) }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isPressed = true
-        needsDisplay = true
-
-        if isHoldMode {
-            onHoldChanged?(true)
-            var keepTracking = true
-            while keepTracking {
-                guard let nextEvent = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) else { break }
-                if nextEvent.type == .leftMouseUp {
-                    keepTracking = false
-                }
-            }
-            isPressed = false
-            needsDisplay = true
-            onHoldChanged?(false)
-        } else {
-            var inside = true
-            var keepTracking = true
-            while keepTracking {
-                guard let nextEvent = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) else { break }
-                let pt = convert(nextEvent.locationInWindow, from: nil)
-                inside = bounds.contains(pt)
-                if nextEvent.type == .leftMouseUp {
-                    keepTracking = false
-                }
-            }
-            isPressed = false
-            needsDisplay = true
-            if inside {
-                onClick?()
-            }
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let cg = NSGraphicsContext.current?.cgContext else { return }
-
-        // 1. 悬停与按下圆角胶囊高光底色
-        let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: (bounds.height - 1) / 2, yRadius: (bounds.height - 1) / 2)
-        if isPressed {
-            if isDestructiveHover {
-                NSColor(calibratedRed: 0.96, green: 0.28, blue: 0.30, alpha: 0.85).setFill()
-            } else if isHoldMode {
-                NSColor(calibratedRed: 0.14, green: 0.58, blue: 1.0, alpha: 0.88).setFill()
-            } else {
-                NSColor.white.withAlphaComponent(0.26).setFill()
-            }
-            pill.fill()
-        } else if isHovered {
-            if isDestructiveHover {
-                NSColor(calibratedRed: 0.98, green: 0.32, blue: 0.34, alpha: 0.32).setFill()
-            } else {
-                NSColor.white.withAlphaComponent(0.15).setFill()
-            }
-            pill.fill()
-        }
-
-        // 2. 计算前景色
-        let fg: NSColor
-        if let custom = accentColor {
-            fg = custom
-        } else if isDestructiveHover && isHovered && !isPressed {
-            fg = NSColor(calibratedRed: 1.0, green: 0.58, blue: 0.58, alpha: 1.0)
-        } else if isHovered || isPressed {
-            fg = NSColor.white
-        } else {
-            fg = NSColor.white.withAlphaComponent(0.90)
-        }
-
-        // 3. 测量文字真实像素墨迹尺寸，与 13x13 图标作为一个整体绝对居中排列
-        let font = NSFont(name: "PingFangSC-Medium", size: 11.5) ?? NSFont.systemFont(ofSize: 11.5, weight: .medium)
-        let attrStr = NSAttributedString(string: titleText, attributes: [
-            .font: font,
-            .foregroundColor: fg
-        ])
-        let ctLine = CTLineCreateWithAttributedString(attrStr)
-
-        cg.saveGState()
-        cg.textMatrix = .identity
-        cg.textPosition = .zero
-        let inkBounds = CTLineGetImageBounds(ctLine, cg)
-
-        let iconBoxSize: CGFloat = 13.0
-        let gap: CGFloat = 4.2
-        let totalContentWidth = iconBoxSize + gap + inkBounds.width
-        let startX = (bounds.width - totalContentWidth) / 2.0
-
-        // 绘制左侧统一线性图标（垂直严格居中于按钮中心）
-        let iconRect = CGRect(
-            x: startX,
-            y: (bounds.height - iconBoxSize) / 2.0,
-            width: iconBoxSize,
-            height: iconBoxSize
-        )
-        iconType.draw(in: iconRect, color: fg, context: cg)
-
-        // 绘制右侧文字（墨迹中心与按钮垂直中心 bounds.midY 0 误差对齐）
-        let textDrawX = startX + iconBoxSize + gap - inkBounds.minX
-        let textDrawY = bounds.midY - inkBounds.midY
-        cg.textPosition = CGPoint(x: textDrawX, y: textDrawY)
-        CTLineDraw(ctLine, cg)
-        cg.restoreGState()
-    }
-}
-
-/// 羽化无痕融合原位中文画布
+/// 羽化无痕融合原位中文画布（带排版结果缓存，避免悬停/切换重绘重复测算字宽）
 final class OverlayImageCanvasView: NSView {
     override var isFlipped: Bool { true }
 
+    private struct BlockLayout {
+        let featherOuterRect: NSRect
+        let backgroundRect: NSRect
+        let textRect: NSRect
+        let attributes: [NSAttributedString.Key: Any]
+    }
+
     private let originalImage: NSImage
     private let originalCanvasSize: NSSize
-    private var blocks: [RenderedReplacementBlock] = []
+    private var cachedLayouts: [(block: RenderedReplacementBlock, layout: BlockLayout)] = []
     private(set) var requiredExtraBottomHeight: CGFloat = 0
 
     var isLoading: Bool = false {
@@ -870,23 +593,20 @@ final class OverlayImageCanvasView: NSView {
     }
 
     func updateRenderedBlocks(_ newBlocks: [RenderedReplacementBlock]) {
-        self.blocks = newBlocks
         var maxBottom: CGFloat = originalCanvasSize.height
+        var pairs: [(RenderedReplacementBlock, BlockLayout)] = []
+        pairs.reserveCapacity(newBlocks.count)
+
         for blk in newBlocks {
             let layout = computeBlockLayout(for: blk)
+            pairs.append((blk, layout))
             if layout.backgroundRect.maxY > maxBottom {
                 maxBottom = layout.backgroundRect.maxY
             }
         }
+        self.cachedLayouts = pairs
         self.requiredExtraBottomHeight = max(0, ceil(maxBottom - originalCanvasSize.height))
         needsDisplay = true
-    }
-
-    private struct BlockLayout {
-        let featherOuterRect: NSRect
-        let backgroundRect: NSRect
-        let textRect: NSRect
-        let attributes: [NSAttributedString.Key: Any]
     }
 
     private func computeBlockLayout(for blk: RenderedReplacementBlock) -> BlockLayout {
@@ -966,8 +686,7 @@ final class OverlayImageCanvasView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         if !showOriginalOnly {
-            let layouts = blocks.map { ($0, computeBlockLayout(for: $0)) }
-            for (blk, layout) in layouts {
+            for (blk, layout) in cachedLayouts {
                 let outerPatch = NSBezierPath(roundedRect: layout.featherOuterRect, xRadius: 5.5, yRadius: 5.5)
                 blk.backgroundColor.withAlphaComponent(0.45).setFill()
                 outerPatch.fill()
@@ -977,7 +696,7 @@ final class OverlayImageCanvasView: NSView {
                 innerPatch.fill()
             }
 
-            for (blk, layout) in layouts {
+            for (blk, layout) in cachedLayouts {
                 (blk.translatedText as NSString).draw(
                     with: layout.textRect,
                     options: [.usesLineFragmentOrigin, .usesFontLeading],

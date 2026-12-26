@@ -2,7 +2,7 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
-VERSION="2.0.0"
+VERSION="2.1.0"
 APP_DISPLAY_NAME="截图秒译"
 EXEC_NAME="JietuMiaoyi"
 BUNDLE_ID="com.opensource.JietuMiaoyi"
@@ -174,7 +174,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -194,8 +194,10 @@ COMMON_FLAGS=(
     -framework Cocoa
     -framework Carbon
     -framework Vision
+    -framework VisionKit
     -framework ScreenCaptureKit
     -framework ServiceManagement
+    -framework UniformTypeIdentifiers
 )
 
 swiftc "${COMMON_FLAGS[@]}" -target arm64-apple-macosx14.0 \
@@ -220,7 +222,7 @@ echo "=== 5. 组装标准拖拽式 DMG 镜像 ==="
 ln -s /Applications "$WORK_DIR/stage/Applications"
 
 cat > "$WORK_DIR/stage/安装与首次打开说明.txt" <<'EOF'
-【截图秒译 v2.0.0 安装说明】
+【截图秒译 v2.1.0 安装说明】
 
 1. 将「截图秒译.app」拖拽到旁边的「Applications」文件夹即可完成安装。
 
